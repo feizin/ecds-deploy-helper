@@ -8,11 +8,16 @@
         <p>支持Maven打包、SSH连接、文件上传、远程命令执行等功能，实现一键发版。</p>
     ]]></description>
 
+    <icon>/icons/rock-plugin.svg</icon>
+
     <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.java</depends>
+    <depends>org.jetbrains.idea.maven</depends>
 
     <resource-bundle>messages.MyBundle</resource-bundle>
 
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow factoryClass="com.ecds.deploy.toolwindow.DeployToolWindowFactory" id="ECDS Deploy Helper"/>
+        <projectService serviceImplementation="com.ecds.deploy.config.DeploySettings"/>
     </extensions>
 </idea-plugin>
