@@ -54,7 +54,7 @@ class ServerConfigDialog(
         isContentAreaFilled = false
         border = null
         margin = JBUI.emptyInsets()
-        foreground = JBUI.CurrentTheme.Link.linkColor()
+        foreground = JBUI.CurrentTheme.Link.Foreground.ENABLED
         cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
     }
 

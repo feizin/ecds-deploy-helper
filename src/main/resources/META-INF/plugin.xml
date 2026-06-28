@@ -2,13 +2,30 @@
 <idea-plugin>
     <id>com.ecds.deploy.helper</id>
     <name>ECDS Deploy Helper</name>
-    <vendor>ECDS</vendor>
+    <vendor url="https://github.com/feizin/ecds-deploy-helper" email="liujianfei_vip@163.com">Feizin</vendor>
+
     <description><![CDATA[
+        ECDS Deploy Helper is an IDEA plugin for simplifying Java application deployment.
         <p><b>ECDS Deploy Helper</b>是一款用于简化Java应用部署流程的IDEA插件。</p>
         <p>支持Maven打包、SSH连接、文件上传、远程命令执行等功能，实现一键发版。</p>
+        <br/>
+        <p><b>主要功能：</b></p>
+        <ul>
+            <li>Maven 项目打包</li>
+            <li>SSH 远程连接管理</li>
+            <li>文件上传与远程命令执行</li>
+            <li>多环境部署配置</li>
+        </ul>
     ]]></description>
 
-    <icon>/icons/rock-plugin.svg</icon>
+    <change-notes><![CDATA[
+        <h3>0.1.0</h3>
+        <ul>
+            <li>基础插件结构，包含 ToolWindow</li>
+            <li>环境、服务器、服务配置管理</li>
+            <li>基于 sshj 的 SSH 连接支持</li>
+        </ul>
+    ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.java</depends>
@@ -17,7 +34,6 @@
     <resource-bundle>messages.MyBundle</resource-bundle>
 
     <extensions defaultExtensionNs="com.intellij">
-        <toolWindow factoryClass="com.ecds.deploy.toolwindow.DeployToolWindowFactory" id="ECDS Deploy Helper"/>
-        <projectService serviceImplementation="com.ecds.deploy.config.DeploySettings"/>
+        <toolWindow factoryClass="com.ecds.deploy.toolwindow.DeployToolWindowFactory" id="ECDS Deploy Helper" icon="/icons/rock-plugin.svg"/>
     </extensions>
 </idea-plugin>

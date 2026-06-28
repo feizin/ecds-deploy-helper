@@ -13,8 +13,8 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.AnActionButton
 import com.intellij.ui.tabs.JBTabs
+import com.intellij.ui.tabs.JBTabsFactory
 import com.intellij.ui.tabs.TabInfo
-import com.intellij.ui.tabs.impl.JBTabsImpl
 import javax.swing.JComponent
 
 class TabbedConsole(
@@ -22,7 +22,7 @@ class TabbedConsole(
     parentDisposable: Disposable
 ) {
 
-    val tabs: JBTabs = JBTabsImpl(project)
+    val tabs: JBTabs = JBTabsFactory.createTabs(project, parentDisposable)
     val component: JComponent get() = tabs.component
 
     private val consoleMap = LinkedHashMap<String, ConsoleView>()

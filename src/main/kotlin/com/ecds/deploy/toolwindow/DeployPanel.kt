@@ -9,6 +9,7 @@ import com.ecds.deploy.ui.action.StopAction
 import com.ecds.deploy.ui.action.UploadAction
 import com.ecds.deploy.ui.panel.TabbedConsole
 import com.ecds.deploy.ui.tree.ServiceTree
+import com.ecds.deploy.ssh.SshManager
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
@@ -93,5 +94,6 @@ class DeployPanel(
     }
 
     override fun dispose() {
+        SshManager.disconnectAll()
     }
 }

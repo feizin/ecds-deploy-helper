@@ -1,10 +1,11 @@
 package com.ecds.deploy.ssh
 
 import com.ecds.deploy.config.ServerConfig
+import java.util.concurrent.ConcurrentHashMap
 
 object SshManager {
 
-    private val clients = mutableMapOf<String, SshClient>()
+    private val clients = ConcurrentHashMap<String, SshClient>()
 
     fun getClient(config: ServerConfig): SshClient {
         return clients.getOrPut(config.id) {

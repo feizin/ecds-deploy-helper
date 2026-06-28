@@ -4,3 +4,9 @@
 .intellijPlatform
 .kotlin
 build
+# IDE/editor specific
+.trae/
+
+# Certificates and private keys
+cert.pem
+private.pem
