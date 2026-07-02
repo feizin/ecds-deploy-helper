@@ -1,6 +1,8 @@
 package com.ecds.deploy.maven
 
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.projectRoots.ProjectJdkTable
+import com.intellij.openapi.roots.ProjectRootManager
 import org.jetbrains.idea.maven.project.MavenProjectsManager
 import java.io.File
 
@@ -31,6 +33,12 @@ class MavenBuildService(private val project: Project) {
             val processBuilder = ProcessBuilder(fullCommand.split(" "))
                 .directory(File(projectPath))
                 .redirectErrorStream(true)
+
+            val projectJdk = getProjectJdkPath()
+            if (projectJdk != null) {
+                processBuilder.environment()["JAVA_HOME"] = projectJdk
+                onLog("使用项目 JDK: $projectJdk")
+            }
 
             val process = processBuilder.start()
             val output = StringBuilder()
@@ -78,23 +86,42 @@ class MavenBuildService(private val project: Project) {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun getIdeaMavenHome(): String? {
         return try {
-            val systemMaven = System.getenv("MAVEN_HOME") ?: System.getenv("M2_HOME")
-            if (!systemMaven.isNullOrBlank()) {
-                return resolveMavenHome(systemMaven)
+            val manager = MavenProjectsManager.getInstance(project)
+            val mavenHome = manager.getGeneralSettings().mavenHome
+            if (!mavenHome.isNullOrBlank()) {
+                val resolved = resolveMavenHome(mavenHome)
+                if (resolved != null && isMavenExecutable(resolved)) {
+                    return resolved
+                }
             }
 
-            val manager = MavenProjectsManager.getInstance(project)
-            val mavenHome = manager.generalSettings.mavenHome
-            if (mavenHome.isNullOrBlank()) {
-                findBundledMaven()
-            } else {
-                resolveMavenHome(mavenHome)
+            val systemMaven = System.getenv("MAVEN_HOME") ?: System.getenv("M2_HOME")
+            if (!systemMaven.isNullOrBlank()) {
+                val resolved = resolveMavenHome(systemMaven)
+                if (resolved != null && isMavenExecutable(resolved)) {
+                    return resolved
+                }
             }
+
+            findBundledMaven()
         } catch (e: Throwable) {
             System.getenv("MAVEN_HOME") ?: System.getenv("M2_HOME") ?: findBundledMaven()
+        }
+    }
+
+    private fun isMavenExecutable(mavenHome: String): Boolean {
+        val mvnFile = File(mavenHome, "bin${File.separator}mvn${if (isWindows()) ".cmd" else ""}")
+        return mvnFile.exists() && mvnFile.canExecute()
+    }
+
+    private fun getProjectJdkPath(): String? {
+        return try {
+            ProjectRootManager.getInstance(project).projectSdk?.homePath
+                ?: ProjectJdkTable.getInstance().allJdks.firstOrNull()?.homePath
+        } catch (e: Exception) {
+            null
         }
     }
 

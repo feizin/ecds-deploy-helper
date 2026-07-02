@@ -14,6 +14,7 @@
             <li>Maven 项目打包</li>
             <li>SSH 远程连接管理</li>
             <li>文件上传与远程命令执行</li>
+            <li>一键发版功能</li>
             <li>多环境部署配置</li>
         </ul>
     ]]></description>
