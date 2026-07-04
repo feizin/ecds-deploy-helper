@@ -25,7 +25,7 @@ class AddServerAction(
         val dialog = ServerConfigDialog(project)
         if (dialog.showAndGet()) {
             dialog.result?.let {
-                DeploySettings.getInstance(project).addServer(it)
+                DeploySettings.getInstance(project).addServer(it, dialog.password)
                 onRefresh()
             }
         }
@@ -132,7 +132,7 @@ class UploadAction(
         thread(name = "ecds-upload-${service.name}") {
             try {
                 tabbedConsole.info("连接服务器 ${server.host}:${server.port} ...")
-                val connected = SshManager.connect(server)
+                val connected = SshManager.connect(server, settings.getPassword(server.id))
                 if (!connected) {
                     val errorDetail = SshManager.lastError(server)
                     tabbedConsole.error(errorDetail ?: "SSH 连接失败，请检查网络、IP、端口、用户名和密码")
@@ -140,7 +140,7 @@ class UploadAction(
                 }
                 tabbedConsole.info("SSH 连接成功")
 
-                val sshClient = SshManager.getClient(server)
+                val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
 
                 tabbedConsole.info("创建远程目录: ${service.deployPath}")
                 val mkdirResult = sshClient.ensureRemoteDirectory(service.deployPath)
@@ -210,7 +210,7 @@ class StartAction(
         thread(name = "ecds-start-${service.name}") {
             try {
                 tabbedConsole.info("连接服务器 ${server.host}:${server.port} ...")
-                val connected = SshManager.connect(server)
+                val connected = SshManager.connect(server, settings.getPassword(server.id))
                 if (!connected) {
                     val errorDetail = SshManager.lastError(server)
                     tabbedConsole.error(errorDetail ?: "SSH 连接失败，请检查网络、IP、端口、用户名和密码")
@@ -218,7 +218,7 @@ class StartAction(
                 }
                 tabbedConsole.info("SSH 连接成功")
 
-                val sshClient = SshManager.getClient(server)
+                val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
 
                 val startWorkingDir = service.deployPath.substringBeforeLast("/")
                 tabbedConsole.info("执行启动命令 (工作目录: $startWorkingDir) ...")
@@ -281,7 +281,7 @@ class StopAction(
         thread(name = "ecds-stop-${service.name}") {
             try {
                 tabbedConsole.info("连接服务器 ${server.host}:${server.port} ...")
-                val connected = SshManager.connect(server)
+                val connected = SshManager.connect(server, settings.getPassword(server.id))
                 if (!connected) {
                     val errorDetail = SshManager.lastError(server)
                     tabbedConsole.error(errorDetail ?: "SSH 连接失败，请检查网络、IP、端口、用户名和密码")
@@ -289,7 +289,7 @@ class StopAction(
                 }
                 tabbedConsole.info("SSH 连接成功")
 
-                val sshClient = SshManager.getClient(server)
+                val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
 
                 val stopWorkingDir = service.deployPath.substringBeforeLast("/")
                 tabbedConsole.info("执行停止脚本 (工作目录: $stopWorkingDir) ...")
@@ -362,7 +362,7 @@ class DeployAllAction(
                 tabbedConsole.info("[1/5] 打包成功")
 
                 tabbedConsole.info("[2/5] 连接服务器 ${server.host}:${server.port} ...")
-                val connected = SshManager.connect(server)
+                val connected = SshManager.connect(server, settings.getPassword(server.id))
                 if (!connected) {
                     val errorDetail = SshManager.lastError(server)
                     tabbedConsole.error("[2/5] SSH 连接失败: ${errorDetail ?: "请检查网络、IP、端口、用户名和密码"}")
@@ -370,7 +370,7 @@ class DeployAllAction(
                     return@thread
                 }
                 tabbedConsole.info("[2/5] SSH 连接成功")
-                val sshClient = SshManager.getClient(server)
+                val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
 
                 if (service.stopScript.isNotBlank()) {
                     tabbedConsole.info("[3/5] 停止服务: ${service.stopScript}")

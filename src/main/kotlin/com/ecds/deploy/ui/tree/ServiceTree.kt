@@ -45,6 +45,9 @@ class ServiceTree(private val project: Project) : Tree() {
         val selectedNode = selectionPath?.lastPathComponent as? DefaultMutableTreeNode
         val selectedUserObject = selectedNode?.userObject as? TreeNodeData
 
+        // 记录当前展开的服务器节点
+        val expandedServerIds = collectExpandedServerIds()
+
         val root = DefaultMutableTreeNode("Root")
         val servers = settings.getServers()
         val services = settings.getServices()
@@ -66,8 +69,45 @@ class ServiceTree(private val project: Project) : Tree() {
 
         (model as DefaultTreeModel).setRoot(root)
 
+        // 恢复展开状态
+        restoreExpandedState(root, expandedServerIds)
+
+        // 恢复选择
         if (selectedUserObject != null) {
             restoreSelection(root, selectedUserObject)
+        }
+    }
+
+    /**
+     * 收集当前所有展开的服务器节点 ID
+     */
+    private fun collectExpandedServerIds(): Set<String> {
+        val expandedIds = mutableSetOf<String>()
+        val root = model.root as? DefaultMutableTreeNode ?: return expandedIds
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i) as? DefaultMutableTreeNode ?: continue
+            val userObject = child.userObject
+            if (userObject is TreeNodeData.ServerNode) {
+                val path = TreePath(child.path)
+                if (isExpanded(path)) {
+                    expandedIds.add(userObject.config.id)
+                }
+            }
+        }
+        return expandedIds
+    }
+
+    /**
+     * 根据服务器 ID 恢复展开状态
+     */
+    private fun restoreExpandedState(root: DefaultMutableTreeNode, expandedServerIds: Set<String>) {
+        if (expandedServerIds.isEmpty()) return
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i) as? DefaultMutableTreeNode ?: continue
+            val userObject = child.userObject
+            if (userObject is TreeNodeData.ServerNode && userObject.config.id in expandedServerIds) {
+                expandPath(TreePath(child.path))
+            }
         }
     }
 
@@ -158,7 +198,7 @@ class ServiceTree(private val project: Project) : Tree() {
             val dialog = ServerConfigDialog(project, config)
             if (dialog.showAndGet()) {
                 dialog.result?.let {
-                    settings.updateServer(it)
+                    settings.updateServer(it, dialog.password)
                     refresh()
                 }
             }

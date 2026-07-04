@@ -8,7 +8,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-class SshClient(private val config: ServerConfig) {
+class SshClient(private val config: ServerConfig, private val password: String = "") {
 
     private var sshClient: SSHClient? = null
 
@@ -28,8 +28,8 @@ class SshClient(private val config: ServerConfig) {
 
             client.connect(config.host, config.port)
 
-            if (config.password.isNotEmpty()) {
-                client.authPassword(config.username, config.password)
+            if (password.isNotEmpty()) {
+                client.authPassword(config.username, password)
             } else {
                 lastError = "密码为空，请检查服务器配置中是否已填写密码"
                 return false

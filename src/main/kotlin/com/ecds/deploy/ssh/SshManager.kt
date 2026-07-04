@@ -7,14 +7,14 @@ object SshManager {
 
     private val clients = ConcurrentHashMap<String, SshClient>()
 
-    fun getClient(config: ServerConfig): SshClient {
+    fun getClient(config: ServerConfig, password: String = ""): SshClient {
         return clients.getOrPut(config.id) {
-            SshClient(config)
+            SshClient(config, password)
         }
     }
 
-    fun connect(config: ServerConfig): Boolean {
-        val client = getClient(config)
+    fun connect(config: ServerConfig, password: String = ""): Boolean {
+        val client = getClient(config, password)
         return if (client.isConnected) {
             true
         } else {

@@ -1,5 +1,6 @@
 package com.ecds.deploy.ui.dialog
 
+import com.ecds.deploy.config.DeploySettings
 import com.ecds.deploy.config.ServerConfig
 import com.ecds.deploy.ssh.SshClient
 import com.intellij.icons.AllIcons
@@ -38,8 +39,11 @@ class ServerConfigDialog(
         emptyText.setText("root")
     }
     private val passwordField = JBPasswordField().apply {
-        if (!existingConfig?.password.isNullOrEmpty()) {
-            text = existingConfig.password
+        if (existingConfig != null) {
+            val savedPassword = DeploySettings.getInstance(project).getPassword(existingConfig.id)
+            if (savedPassword.isNotEmpty()) {
+                text = savedPassword
+            }
         }
         emptyText.setText("请输入密码")
     }
@@ -48,6 +52,9 @@ class ServerConfigDialog(
     private val environmentRadios = mutableMapOf<String, JRadioButton>()
 
     var result: ServerConfig? = null
+        private set
+
+    var password: String = ""
         private set
 
     private val testButton = JButton("测试连接", AllIcons.General.Web).apply {
@@ -131,12 +138,13 @@ class ServerConfigDialog(
         }
 
         val config = collectConfig() ?: return
+        val pwd = String(passwordField.password)
 
         testButton.text = "测试中..."
         testButton.isEnabled = false
 
         thread(name = "ssh-test-connection") {
-            val client = SshClient(config)
+            val client = SshClient(config, pwd)
             val success = client.connect()
             val errorMsg = client.lastError
 
@@ -162,7 +170,6 @@ class ServerConfigDialog(
                 host = hostField.text.trim(),
                 port = portField.text.toIntOrNull() ?: 22,
                 username = usernameField.text.trim(),
-                password = String(passwordField.password),
                 environment = selectedEnvironment
             )
         } else {
@@ -171,7 +178,6 @@ class ServerConfigDialog(
                 host = hostField.text.trim(),
                 port = portField.text.toIntOrNull() ?: 22,
                 username = usernameField.text.trim(),
-                password = String(passwordField.password),
                 environment = selectedEnvironment
             )
         }
@@ -200,6 +206,7 @@ class ServerConfigDialog(
 
     override fun doOKAction() {
         result = collectConfig()
+        password = String(passwordField.password)
         super.doOKAction()
     }
 }

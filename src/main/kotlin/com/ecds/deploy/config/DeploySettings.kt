@@ -20,36 +20,37 @@ class DeploySettings : PersistentStateComponent<DeploySettingsState> {
 
     override fun loadState(state: DeploySettingsState) {
         this.state = state
-        state.servers.forEach { loadPassword(it) }
     }
 
     private fun credentialAttributes(serverId: String): CredentialAttributes {
         return CredentialAttributes("ECDS Deploy Helper - Server $serverId")
     }
 
-    private fun storePassword(server: ServerConfig) {
-        PasswordSafe.instance.setPassword(credentialAttributes(server.id), server.password)
+    fun getPassword(serverId: String): String {
+        return PasswordSafe.instance.getPassword(credentialAttributes(serverId)) ?: ""
     }
 
-    private fun loadPassword(server: ServerConfig) {
-        PasswordSafe.instance.getPassword(credentialAttributes(server.id))?.let {
-            server.password = it
-        }
+    private fun storePassword(serverId: String, password: String) {
+        PasswordSafe.instance.setPassword(credentialAttributes(serverId), password)
     }
 
     // Server management
     fun getServers(): List<ServerConfig> = state.servers.toList()
 
-    fun addServer(server: ServerConfig) {
+    fun addServer(server: ServerConfig, password: String = "") {
         state.servers.add(server)
-        storePassword(server)
+        if (password.isNotEmpty()) {
+            storePassword(server.id, password)
+        }
     }
 
-    fun updateServer(server: ServerConfig) {
+    fun updateServer(server: ServerConfig, password: String? = null) {
         val index = state.servers.indexOfFirst { it.id == server.id }
         if (index >= 0) {
             state.servers[index] = server
-            storePassword(server)
+            if (password != null) {
+                storePassword(server.id, password)
+            }
         }
     }
 
@@ -67,7 +68,7 @@ class DeploySettings : PersistentStateComponent<DeploySettingsState> {
     }
 
     // Service management
-    fun getServices(): List<ServiceConfig> = state.services.toList()
+    fun getServices(): List<ServiceConfig> = state.services.toList().sortedBy { it.name }
 
     fun addService(service: ServiceConfig) {
         state.services.add(service)
@@ -89,7 +90,7 @@ class DeploySettings : PersistentStateComponent<DeploySettingsState> {
     }
 
     fun getServicesByServer(serverId: String): List<ServiceConfig> {
-        return state.services.filter { it.serverId == serverId }
+        return state.services.filter { it.serverId == serverId }.sortedBy { it.name }
     }
 
     // Maven config

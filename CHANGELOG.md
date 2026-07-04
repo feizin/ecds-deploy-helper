@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-07-04
+### Added
+- 服务树中服务按名称字母顺序自动排序。
+- 刷新服务树时保持服务器节点的展开状态。
+
+### Changed
+- 服务器密码改用 IntelliJ PasswordSafe 独立存储，不再序列化到 `ecds-deploy.xml`。
+
 ## [0.1.4] - 2026-07-01
 ### Changed
 - 优化 Maven 查找优先级：IDEA 配置 > 系统环境变量 > IDEA 绑定，确保一致性。
