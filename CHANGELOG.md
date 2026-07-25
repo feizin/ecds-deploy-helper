@@ -29,6 +29,7 @@
 
 ### Fixed
 
+- 优化 Maven 未找到时的错误提示，显示详细的诊断信息和多种解决方案。
 - 修复插件 Maven 配置（`MavenConfig.mavenHome`）未生效的问题。
 - 修复 `~`、相对路径等特殊情况无法正确解析 Maven 路径的问题。
 - 修复 IDEA 捆绑 Maven 路径写死导致新版 IDEA 上找不到 Maven 的问题。

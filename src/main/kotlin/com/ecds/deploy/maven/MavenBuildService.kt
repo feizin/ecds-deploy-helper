@@ -22,7 +22,7 @@ class MavenBuildService(private val project: Project) {
             success = false,
             exitCode = -1,
             output = "",
-            errorMessage = "无法找到可用的 Maven 安装，请检查 IDEA Maven 配置、系统 MAVEN_HOME/M2_HOME 环境变量，或在插件设置中指定 Maven 路径。"
+            errorMessage = buildMavenNotFoundMessage(mavenConfig)
         )
 
         val mvnBin = File(mvnPath, "bin${File.separator}mvn${if (isWindows()) ".cmd" else ""}").absolutePath
@@ -131,6 +131,7 @@ class MavenBuildService(private val project: Project) {
         return when {
             expanded.equals("Use Maven wrapper", ignoreCase = true) -> null
             expanded.startsWith("Bundled", ignoreCase = true) -> findBundledMaven()
+            expanded.contains("已捆绑", ignoreCase = true) -> findBundledMaven()
             else -> {
                 val file = File(expanded)
                 when {
@@ -168,26 +169,33 @@ class MavenBuildService(private val project: Project) {
             ?: System.getenv("IDEA_HOME")
             ?: return null
 
+        val isMacOs = System.getProperty("os.name").lowercase().contains("mac")
+        val contentsPrefix = if (isMacOs) "Contents/" else ""
+
         val wellKnownCandidates = listOf(
-            File(ideaHome, "plugins/maven/lib/maven3"),
-            File(ideaHome, "plugins/maven/lib/maven39"),
-            File(ideaHome, "plugins/maven/lib/maven311"),
-            File(ideaHome, "plugins/maven/lib/maven36"),
-            File(ideaHome, "plugins/maven/lib/maven35"),
-            File(ideaHome, "plugins/maven"),
-            File(ideaHome, "lib/maven3")
+            File(ideaHome, "${contentsPrefix}plugins/maven/lib/maven3"),
+            File(ideaHome, "${contentsPrefix}plugins/maven/lib/maven39"),
+            File(ideaHome, "${contentsPrefix}plugins/maven/lib/maven311"),
+            File(ideaHome, "${contentsPrefix}plugins/maven/lib/maven36"),
+            File(ideaHome, "${contentsPrefix}plugins/maven/lib/maven35"),
+            File(ideaHome, "${contentsPrefix}plugins/maven"),
+            File(ideaHome, "${contentsPrefix}lib/maven3")
         )
 
         wellKnownCandidates
             .firstOrNull { it.exists() && it.isDirectory && isMavenExecutable(it.absolutePath) }
             ?.let { return it.absolutePath }
 
-        // Fallback: scan plugins/maven/lib for any maven* directory and pick the latest one
-        return File(ideaHome, "plugins/maven/lib").listFiles()
-            ?.filter { it.isDirectory && it.name.startsWith("maven", ignoreCase = true) }
-            ?.maxByOrNull { it.name }
-            ?.takeIf { isMavenExecutable(it.absolutePath) }
-            ?.absolutePath
+        val libDir = File(ideaHome, "${contentsPrefix}plugins/maven/lib")
+        if (libDir.exists() && libDir.isDirectory) {
+            return libDir.listFiles()
+                ?.filter { it.isDirectory && it.name.startsWith("maven", ignoreCase = true) }
+                ?.maxByOrNull { it.name }
+                ?.takeIf { isMavenExecutable(it.absolutePath) }
+                ?.absolutePath
+        }
+
+        return null
     }
 
     private fun isWindows(): Boolean {
@@ -253,6 +261,79 @@ class MavenBuildService(private val project: Project) {
                 }
                 else -> fileName.contains(pattern)
             }
+        }
+
+        /**
+         * 构建详细的 Maven 未找到错误信息
+         */
+        fun buildMavenNotFoundMessage(mavenConfig: com.ecds.deploy.config.MavenConfig): String {
+            val sb = StringBuilder()
+            sb.appendLine("❌ 无法找到可用的 Maven 安装")
+            sb.appendLine()
+            sb.appendLine("已尝试以下途径：")
+            sb.appendLine()
+
+            // 1. 插件配置
+            val pluginMaven = mavenConfig.mavenHome?.trim()?.takeIf { it.isNotBlank() }
+            if (pluginMaven != null) {
+                sb.appendLine("1️⃣ 插件配置的 Maven: $pluginMaven")
+                sb.appendLine("   状态: 路径无效或 mvn 可执行文件不存在")
+            } else {
+                sb.appendLine("1️⃣ 插件配置的 Maven: 未配置")
+            }
+            sb.appendLine()
+
+            // 2. IDEA 设置
+            sb.appendLine("2️⃣ IDEA 设置中的 Maven: 未检测到或路径无效")
+            sb.appendLine("   查看位置: Settings → Build, Execution, Deployment → Build Tools → Maven")
+            sb.appendLine()
+
+            // 3. 环境变量
+            val mavenHome = System.getenv("MAVEN_HOME")
+            val m2Home = System.getenv("M2_HOME")
+            if (mavenHome != null || m2Home != null) {
+                sb.appendLine("3️⃣ 系统环境变量:")
+                if (mavenHome != null) sb.appendLine("   MAVEN_HOME = $mavenHome")
+                if (m2Home != null) sb.appendLine("   M2_HOME = $m2Home")
+                sb.appendLine("   状态: 路径无效或 mvn 可执行文件不存在")
+            } else {
+                sb.appendLine("3️⃣ 系统环境变量: 未设置 MAVEN_HOME 或 M2_HOME")
+            }
+            sb.appendLine()
+
+            // 4. 捆绑 Maven
+            val ideaHome = System.getProperty("idea.home.path") ?: System.getenv("IDEA_HOME")
+            sb.appendLine("4️⃣ IDEA 捆绑的 Maven:")
+            if (ideaHome != null) {
+                sb.appendLine("   IDEA Home: $ideaHome")
+                sb.appendLine("   状态: 未在常见位置找到有效的 Maven 安装")
+            } else {
+                sb.appendLine("   状态: 无法确定 IDEA 安装路径")
+            }
+            sb.appendLine()
+
+            sb.appendLine("💡 建议解决方案：")
+            sb.appendLine()
+            sb.appendLine("方案 A: 在插件设置中指定 Maven 路径")
+            sb.appendLine("   - 打开插件设置")
+            sb.appendLine("   - 填写 Maven Home 路径")
+            sb.appendLine("   - 示例: /opt/homebrew/Cellar/maven/3.9.6/libexec")
+            sb.appendLine()
+            sb.appendLine("方案 B: 在 IDEA 设置中配置 Maven")
+            sb.appendLine("   - Settings → Build, Execution, Deployment → Build Tools → Maven")
+            sb.appendLine("   - 设置 Maven home path")
+            sb.appendLine()
+            sb.appendLine("方案 C: 安装 Maven (如果尚未安装)")
+            sb.appendLine("   - Homebrew: brew install maven")
+            sb.appendLine("   - 或从官网下载: https://maven.apache.org/download.cgi")
+            sb.appendLine()
+            sb.appendLine("方案 D: 设置环境变量")
+            sb.appendLine("   - 在 ~/.zshrc 中添加:")
+            sb.appendLine("     export MAVEN_HOME=/path/to/maven")
+            sb.appendLine("     export PATH=\$MAVEN_HOME/bin:\$PATH")
+            sb.appendLine("   - 然后执行: source ~/.zshrc")
+
+            return sb.toString()
         }
     }
 }
