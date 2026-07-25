@@ -1,5 +1,6 @@
 package com.ecds.deploy.maven
 
+import com.ecds.deploy.config.DeploySettings
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.projectRoots.ProjectJdkTable
 import com.intellij.openapi.roots.ProjectRootManager
@@ -16,21 +17,28 @@ class MavenBuildService(private val project: Project) {
             errorMessage = "无法获取项目路径"
         )
 
-        val mvnPath = getIdeaMavenHome() ?: return BuildResult(
+        val mavenConfig = DeploySettings.getInstance(project).getMavenConfig()
+        val mvnPath = resolveMavenHome(mavenConfig) ?: return BuildResult(
             success = false,
             exitCode = -1,
             output = "",
-            errorMessage = "无法获取 IDEA 配置的 Maven 路径，请先在 IDEA 中配置 Maven"
+            errorMessage = "无法找到可用的 Maven 安装，请检查 IDEA Maven 配置、系统 MAVEN_HOME/M2_HOME 环境变量，或在插件设置中指定 Maven 路径。"
         )
 
         val mvnBin = File(mvnPath, "bin${File.separator}mvn${if (isWindows()) ".cmd" else ""}").absolutePath
-        val fullCommand = "$mvnBin -f $pomPath clean package -DskipTests -Dstyle.color=never"
+        val commandArgs = buildList {
+            add(mvnBin)
+            add("-f")
+            add(pomPath)
+            addAll(mavenConfig.defaultCommand.split(Regex("\\s+")).filter { it.isNotBlank() })
+            add("-Dstyle.color=never")
+        }
 
-        onLog("执行命令: $fullCommand")
+        onLog("执行命令: ${commandArgs.joinToString(" ")}")
         onLog("工作目录: $projectPath")
 
         return try {
-            val processBuilder = ProcessBuilder(fullCommand.split(" "))
+            val processBuilder = ProcessBuilder(commandArgs)
                 .directory(File(projectPath))
                 .redirectErrorStream(true)
 
@@ -86,29 +94,59 @@ class MavenBuildService(private val project: Project) {
         }
     }
 
-    private fun getIdeaMavenHome(): String? {
+    private fun resolveMavenHome(mavenConfig: com.ecds.deploy.config.MavenConfig): String? {
         return try {
+            // 1. Plugin-specific Maven home (highest priority)
+            mavenConfig.mavenHome?.trim()?.takeIf { it.isNotBlank() }
+                ?.let { findValidMavenHome(it) }
+                ?.let { return it }
+
+            // 2. IDEA Maven settings
             val manager = MavenProjectsManager.getInstance(project)
-            val mavenHome = manager.getGeneralSettings().mavenHome
-            if (!mavenHome.isNullOrBlank()) {
-                val resolved = resolveMavenHome(mavenHome)
-                if (resolved != null && isMavenExecutable(resolved)) {
-                    return resolved
-                }
-            }
+            val ideaMavenHome = manager.getGeneralSettings().mavenHome?.trim()?.takeIf { it.isNotBlank() }
+            ideaMavenHome?.let { findValidMavenHome(it) }?.let { return it }
 
-            val systemMaven = System.getenv("MAVEN_HOME") ?: System.getenv("M2_HOME")
-            if (!systemMaven.isNullOrBlank()) {
-                val resolved = resolveMavenHome(systemMaven)
-                if (resolved != null && isMavenExecutable(resolved)) {
-                    return resolved
-                }
-            }
+            // 3. System environment variables
+            val systemMaven = System.getenv("MAVEN_HOME")?.trim()?.takeIf { it.isNotBlank() }
+                ?: System.getenv("M2_HOME")?.trim()?.takeIf { it.isNotBlank() }
+            systemMaven?.let { findValidMavenHome(it) }?.let { return it }
 
+            // 4. Bundled Maven bundled with IDE
             findBundledMaven()
         } catch (e: Throwable) {
-            System.getenv("MAVEN_HOME") ?: System.getenv("M2_HOME") ?: findBundledMaven()
+            // On exception, still try to find a valid Maven home
+            findBundledMaven()?.takeIf { isMavenExecutable(it) }
+                ?: System.getenv("MAVEN_HOME")?.let { findValidMavenHome(it) }
+                ?: System.getenv("M2_HOME")?.let { findValidMavenHome(it) }
         }
+    }
+
+    private fun findValidMavenHome(path: String): String? {
+        val resolved = resolveMavenHomePath(path) ?: return null
+        return if (isMavenExecutable(resolved)) resolved else null
+    }
+
+    private fun resolveMavenHomePath(mavenHome: String): String? {
+        val expanded = expandTilde(mavenHome)
+        return when {
+            expanded.equals("Use Maven wrapper", ignoreCase = true) -> null
+            expanded.startsWith("Bundled", ignoreCase = true) -> findBundledMaven()
+            else -> {
+                val file = File(expanded)
+                when {
+                    file.isAbsolute && file.exists() && file.isDirectory -> expanded
+                    !file.isAbsolute -> project.basePath?.let { File(it, expanded) }
+                        ?.takeIf { it.exists() && it.isDirectory }?.absolutePath
+                    else -> null
+                }
+            }
+        }
+    }
+
+    private fun expandTilde(path: String): String {
+        if (!path.startsWith("~")) return path
+        val userHome = System.getProperty("user.home") ?: return path
+        return userHome + path.substring(1)
     }
 
     private fun isMavenExecutable(mavenHome: String): Boolean {
@@ -125,22 +163,31 @@ class MavenBuildService(private val project: Project) {
         }
     }
 
-    private fun resolveMavenHome(mavenHome: String): String? {
-        val file = File(mavenHome)
-        return when {
-            file.exists() && file.isDirectory -> mavenHome
-            mavenHome.startsWith("Bundled") -> findBundledMaven()
-            else -> null
-        }
-    }
-
     private fun findBundledMaven(): String? {
         val ideaHome = System.getProperty("idea.home.path")
             ?: System.getenv("IDEA_HOME")
             ?: return null
 
-        val bundledMaven = File(ideaHome, "plugins/maven/lib/maven3")
-        return if (bundledMaven.exists()) bundledMaven.absolutePath else null
+        val wellKnownCandidates = listOf(
+            File(ideaHome, "plugins/maven/lib/maven3"),
+            File(ideaHome, "plugins/maven/lib/maven39"),
+            File(ideaHome, "plugins/maven/lib/maven311"),
+            File(ideaHome, "plugins/maven/lib/maven36"),
+            File(ideaHome, "plugins/maven/lib/maven35"),
+            File(ideaHome, "plugins/maven"),
+            File(ideaHome, "lib/maven3")
+        )
+
+        wellKnownCandidates
+            .firstOrNull { it.exists() && it.isDirectory && isMavenExecutable(it.absolutePath) }
+            ?.let { return it.absolutePath }
+
+        // Fallback: scan plugins/maven/lib for any maven* directory and pick the latest one
+        return File(ideaHome, "plugins/maven/lib").listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith("maven", ignoreCase = true) }
+            ?.maxByOrNull { it.name }
+            ?.takeIf { isMavenExecutable(it.absolutePath) }
+            ?.absolutePath
     }
 
     private fun isWindows(): Boolean {
