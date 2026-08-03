@@ -33,7 +33,9 @@ changelog {
 intellijPlatform {
     signing {
         certificateChain = providers.gradleProperty("signCertificateChain")
+            .orElse(providers.provider { file("chain.crt").readText() })
         privateKey = providers.gradleProperty("signPrivateKey")
+            .orElse(providers.provider { file("private.pem").readText() })
         password = providers.gradleProperty("signPrivateKeyPassword")
     }
 
@@ -43,6 +45,11 @@ intellijPlatform {
     }
 
     pluginConfiguration {
+        version = providers.gradleProperty("pluginVersion")
+        ideaVersion {
+            sinceBuild = providers.gradleProperty("platformVersionSinceBuild")
+            untilBuild = providers.gradleProperty("platformVersionUntilBuild")
+        }
         changeNotes = provider {
             changelog.renderItem(
                 changelog.getLatest(),
@@ -53,7 +60,7 @@ intellijPlatform {
 
     pluginVerification {
         ides {
-            local("/Users/feizin/Applications/IntelliJ IDEA.app")
+            local(providers.gradleProperty("verifyIdeaPath").orElse("/Applications/IntelliJ IDEA.app"))
         }
     }
 }

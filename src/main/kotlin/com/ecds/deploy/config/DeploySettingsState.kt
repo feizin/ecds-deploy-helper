@@ -12,4 +12,7 @@ class DeploySettingsState {
 
     @OptionTag
     var mavenConfig: MavenConfig = MavenConfig()
+
+    @OptionTag
+    var nodeConfig: NodeConfig = NodeConfig()
 }

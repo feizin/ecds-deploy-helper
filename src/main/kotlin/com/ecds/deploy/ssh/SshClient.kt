@@ -2,6 +2,7 @@ package com.ecds.deploy.ssh
 
 import com.ecds.deploy.config.ServerConfig
 import net.schmizz.sshj.SSHClient
+import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.transport.verification.PromiscuousVerifier
 import net.schmizz.sshj.xfer.FileSystemFile
 import java.io.File
@@ -150,23 +151,15 @@ class SshClient(private val config: ServerConfig, private val password: String =
         val client = sshClient ?: throw IllegalStateException("SSH not connected")
         return try {
             client.newSFTPClient().use { sftp ->
-                try {
-                    sftp.mkdirs(remoteDir)
+                if (ensureRemoteDirectory(sftp, remoteDir)) {
                     CommandResult(0, "", "", true)
-                } catch (e: Exception) {
-                    // mkdirs may fail if dir already exists or permission denied
-                    // fallback to shell command
-                    val result = executeCommand("mkdir -p $remoteDir")
-                    if (!result.success) {
-                        CommandResult(
-                            -1,
-                            "",
-                            "无法创建远程目录 $remoteDir: ${e.message}",
-                            false
-                        )
-                    } else {
-                        result
-                    }
+                } else {
+                    CommandResult(
+                        -1,
+                        "",
+                        "无法创建远程目录 $remoteDir",
+                        false
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -176,6 +169,16 @@ class SshClient(private val config: ServerConfig, private val password: String =
                 e.message ?: "Unknown error creating remote directory",
                 false
             )
+        }
+    }
+
+    private fun ensureRemoteDirectory(sftp: SFTPClient, remoteDir: String): Boolean {
+        return try {
+            sftp.mkdirs(remoteDir)
+            true
+        } catch (e: Exception) {
+            val result = executeCommand("mkdir -p $remoteDir")
+            result.success
         }
     }
 
@@ -221,6 +224,80 @@ class SshClient(private val config: ServerConfig, private val password: String =
             UploadResult(
                 success = false,
                 errorMessage = "上传失败: ${e.message ?: "Unknown error"}"
+            )
+        }
+    }
+
+    /**
+     * Recursively upload a local directory to a remote directory via SFTP.
+     * Automatically creates remote subdirectories as needed.
+     */
+    fun uploadDirectory(
+        localDir: String,
+        remoteDir: String,
+        onProgress: ((currentFile: String, uploadedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): UploadResult {
+        val client = sshClient ?: return UploadResult(
+            success = false,
+            errorMessage = "SSH not connected"
+        )
+
+        val localDirectory = File(localDir)
+        if (!localDirectory.exists() || !localDirectory.isDirectory) {
+            return UploadResult(
+                success = false,
+                errorMessage = "本地目录不存在: $localDir"
+            )
+        }
+
+        val filesToUpload = localDirectory.walkTopDown()
+            .filter { it.isFile }
+            .toList()
+        if (filesToUpload.isEmpty()) {
+            return UploadResult(
+                success = false,
+                errorMessage = "本地目录为空: $localDir"
+            )
+        }
+        val totalBytes = filesToUpload.sumOf { it.length() }
+
+        return try {
+            client.newSFTPClient().use { sftp ->
+                val normalizedRemoteDir = remoteDir.trimEnd('/')
+                if (!ensureRemoteDirectory(sftp, normalizedRemoteDir)) {
+                    return UploadResult(
+                        success = false,
+                        errorMessage = "创建远程目录失败: $normalizedRemoteDir"
+                    )
+                }
+
+                var uploadedBytes = 0L
+                for (localFile in filesToUpload) {
+                    val relativePath = localFile.relativeTo(localDirectory).path
+                        .replace(File.separatorChar, '/')
+                    val remoteFilePath = "$normalizedRemoteDir/$relativePath"
+                    val remoteParent = remoteFilePath.substringBeforeLast("/", "/")
+                    if (remoteParent.isNotBlank() && remoteParent != "/") {
+                        if (!ensureRemoteDirectory(sftp, remoteParent)) {
+                            return UploadResult(
+                                success = false,
+                                errorMessage = "创建远程目录失败: $remoteParent"
+                            )
+                        }
+                    }
+                    sftp.put(FileSystemFile(localFile.absolutePath), remoteFilePath)
+                    uploadedBytes += localFile.length()
+                    onProgress?.invoke(relativePath, uploadedBytes, totalBytes)
+                }
+                UploadResult(
+                    success = true,
+                    bytesTransferred = uploadedBytes
+                )
+            }
+        } catch (e: Exception) {
+            UploadResult(
+                success = false,
+                errorMessage = "目录上传失败: ${e.message ?: "Unknown error"}"
             )
         }
     }

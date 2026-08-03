@@ -100,6 +100,13 @@ class DeploySettings : PersistentStateComponent<DeploySettingsState> {
         state.mavenConfig = config
     }
 
+    // Node config
+    fun getNodeConfig(): NodeConfig = state.nodeConfig
+
+    fun setNodeConfig(config: NodeConfig) {
+        state.nodeConfig = config
+    }
+
     companion object {
         @JvmStatic
         fun getInstance(project: Project): DeploySettings {

@@ -3,6 +3,7 @@ package com.ecds.deploy.ui.tree
 import com.ecds.deploy.config.DeploySettings
 import com.ecds.deploy.config.ServerConfig
 import com.ecds.deploy.config.ServiceConfig
+import com.ecds.deploy.config.ServiceType
 import com.ecds.deploy.ui.dialog.ServerConfigDialog
 import com.ecds.deploy.ui.dialog.ServiceConfigDialog
 import com.intellij.icons.AllIcons
@@ -293,7 +294,10 @@ class ServiceTree(private val project: Project) : Tree() {
                     }
                 }
                 is TreeNodeData.ServiceNode -> {
-                    icon = AllIcons.Nodes.Artifact
+                    icon = when (userObject.config.type) {
+                        ServiceType.FRONTEND -> AllIcons.Nodes.WebFolder
+                        ServiceType.BACKEND -> AllIcons.Nodes.Artifact
+                    }
                     append(userObject.config.name)
                 }
                 is String -> {

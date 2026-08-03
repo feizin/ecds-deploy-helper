@@ -10,3 +10,8 @@ build
 # Certificates and private keys
 cert.pem
 private.pem
+private_encrypted.pem
+chain.crt
+
+# Local sensitive config (publishToken, signing keys, etc.)
+gradle-local.properties

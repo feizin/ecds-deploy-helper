@@ -1,6 +1,8 @@
 package com.ecds.deploy.ui.action
 
 import com.ecds.deploy.config.DeploySettings
+import com.ecds.deploy.frontend.FrontendBuildService
+import com.ecds.deploy.frontend.FrontendDeployService
 import com.ecds.deploy.maven.MavenBuildService
 import com.ecds.deploy.ssh.SshManager
 import com.ecds.deploy.ui.dialog.ServerConfigDialog
@@ -61,27 +63,45 @@ class BuildAction(
         tabbedConsole.getOrCreateConsole(serviceId, service.name)
         tabbedConsole.switchTo(serviceId)
         tabbedConsole.clear(serviceId)
-        tabbedConsole.info("开始打包服务: ${service.name}")
 
-        thread(name = "ecds-maven-build-${service.name}") {
-            try {
-                val result = MavenBuildService(project).build(service.pomPath) { line ->
-                    tabbedConsole.println(line)
-                }
-
-                if (result.success) {
-                    if (result.jarPath != null) {
-                        tabbedConsole.info("打包成功: ${result.jarPath}")
-                    } else {
-                        tabbedConsole.error("打包成功但未识别 JAR 产物")
-                        tabbedConsole.info("诊断: pomPath=${service.pomPath}, jarPattern=${service.jarPattern}")
-                        tabbedConsole.info("建议: 检查服务配置的 Maven 模块是否正确，或确认 target/ 目录存在 JAR")
+        if (service.isFrontend) {
+            tabbedConsole.info("开始构建前端服务: ${service.name}")
+            thread(name = "ecds-frontend-build-${service.name}") {
+                try {
+                    val result = FrontendBuildService.build(service) { line ->
+                        tabbedConsole.println(line)
                     }
-                } else {
-                    tabbedConsole.error("打包失败: ${result.errorMessage ?: "exitCode=${result.exitCode}"}")
+                    if (result.success) {
+                        tabbedConsole.info("前端构建成功，产物目录: ${result.distPath}")
+                    } else {
+                        tabbedConsole.error("前端构建失败: ${result.errorMessage ?: "exitCode=${result.exitCode}"}")
+                    }
+                } catch (ex: Exception) {
+                    tabbedConsole.error("前端构建异常: ${ex.message}")
                 }
-            } catch (ex: Exception) {
-                tabbedConsole.error("打包异常: ${ex.message}")
+            }
+        } else {
+            tabbedConsole.info("开始打包服务: ${service.name}")
+            thread(name = "ecds-maven-build-${service.name}") {
+                try {
+                    val result = MavenBuildService(project).build(service.pomPath) { line ->
+                        tabbedConsole.println(line)
+                    }
+
+                    if (result.success) {
+                        if (result.jarPath != null) {
+                            tabbedConsole.info("打包成功: ${result.jarPath}")
+                        } else {
+                            tabbedConsole.error("打包成功但未识别 JAR 产物")
+                            tabbedConsole.info("诊断: pomPath=${service.pomPath}, jarPattern=${service.jarPattern}")
+                            tabbedConsole.info("建议: 检查服务配置的 Maven 模块是否正确，或确认 target/ 目录存在 JAR")
+                        }
+                    } else {
+                        tabbedConsole.error("打包失败: ${result.errorMessage ?: "exitCode=${result.exitCode}"}")
+                    }
+                } catch (ex: Exception) {
+                    tabbedConsole.error("打包异常: ${ex.message}")
+                }
             }
         }
     }
@@ -111,54 +131,137 @@ class UploadAction(
             return
         }
 
-        val projectPath = project.basePath
-        if (projectPath == null) {
-            tabbedConsole.error("无法获取项目路径")
-            return
-        }
+        if (service.isFrontend) {
+            // 前端服务上传：备份 + 递归上传 dist 目录
+            val distPath = service.outputDir.ifBlank { "dist" }
+            val projectDir = java.io.File(service.projectPath, distPath)
+            if (!projectDir.exists() || !projectDir.isDirectory) {
+                tabbedConsole.error("未找到前端构建产物目录: ${projectDir.absolutePath}，请先执行打包")
+                return
+            }
 
-        val jarPath = MavenBuildService.findJarFile(projectPath, service.pomPath, service.jarPattern)
-        if (jarPath == null) {
-            tabbedConsole.error("未找到 JAR 构建产物，请先执行打包")
-            tabbedConsole.info("诊断: pomPath=${service.pomPath}, jarPattern=${service.jarPattern}")
-            return
-        }
+            tabbedConsole.info("开始上传前端产物: ${projectDir.name} -> ${server.host}:${service.deployPath}")
 
-        val jarFile = java.io.File(jarPath)
-        val remotePath = "${service.deployPath}/${jarFile.name}"
+            thread(name = "ecds-upload-${service.name}") {
+                try {
+                    tabbedConsole.info("连接服务器 ${server.host}:${server.port} ...")
+                    val connected = SshManager.connect(server, settings.getPassword(server.id))
+                    if (!connected) {
+                        val errorDetail = SshManager.lastError(server)
+                        tabbedConsole.error(errorDetail ?: "SSH 连接失败，请检查网络、IP、端口、用户名和密码")
+                        return@thread
+                    }
+                    tabbedConsole.info("SSH 连接成功")
 
-        tabbedConsole.info("开始上传: ${jarFile.name} -> ${server.host}:${remotePath}")
+                    val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
 
-        thread(name = "ecds-upload-${service.name}") {
-            try {
-                tabbedConsole.info("连接服务器 ${server.host}:${server.port} ...")
-                val connected = SshManager.connect(server, settings.getPassword(server.id))
-                if (!connected) {
-                    val errorDetail = SshManager.lastError(server)
-                    tabbedConsole.error(errorDetail ?: "SSH 连接失败，请检查网络、IP、端口、用户名和密码")
-                    return@thread
+                    // 备份远程目录
+                    if (service.backupCount > 0 && service.deployPath.isNotBlank()) {
+                        val backupPath = if (service.remoteBackupPath.isNotBlank()) {
+                            service.remoteBackupPath
+                        } else {
+                            "${service.deployPath}_backups"
+                        }
+                        val timestamp = java.text.SimpleDateFormat("yyyyMMddHHmmss").format(java.util.Date())
+                        val backupDir = "$backupPath/ecds-$timestamp"
+
+                        tabbedConsole.info("备份远程目录: ${service.deployPath} -> $backupDir")
+                        val backupResult = sshClient.executeCommand(
+                            "if [ -d '${service.deployPath}' ]; then mkdir -p '$backupPath' && cp -r '${service.deployPath}' '$backupDir' && echo 'backup_ok'; else echo 'no_source'; fi",
+                            timeoutSeconds = 60
+                        )
+                        if (backupResult.stdout.contains("backup_ok")) {
+                            tabbedConsole.info("备份完成")
+                            // 清理旧备份，保留最近 N 个
+                            sshClient.executeCommand(
+                                "ls -dt ${backupPath}/ecds-* 2>/dev/null | tail -n +${service.backupCount + 1} | xargs rm -rf 2>/dev/null; true",
+                                timeoutSeconds = 30
+                            )
+                        } else if (backupResult.stdout.contains("no_source")) {
+                            tabbedConsole.info("远程目录不存在，跳过备份")
+                        } else {
+                            tabbedConsole.info("备份可能失败: ${backupResult.stdout}")
+                        }
+                    }
+
+                    // 创建远程目录
+                    tabbedConsole.info("创建远程目录: ${service.deployPath}")
+                    val mkdirResult = sshClient.ensureRemoteDirectory(service.deployPath)
+                    if (!mkdirResult.success) {
+                        tabbedConsole.error("创建远程目录失败: ${mkdirResult.stderr}")
+                        return@thread
+                    }
+
+                    // 递归上传 dist 目录
+                    tabbedConsole.info("开始上传前端产物目录...")
+                    val uploadResult = sshClient.uploadDirectory(
+                        projectDir.absolutePath,
+                        service.deployPath
+                    ) { currentFile, uploadedBytes, totalBytes ->
+                        val percent = if (totalBytes > 0) (uploadedBytes * 100 / totalBytes) else 0
+                        tabbedConsole.println("上传进度: $percent% ($currentFile)")
+                    }
+
+                    if (uploadResult.success) {
+                        tabbedConsole.info("前端产物上传成功")
+                    } else {
+                        tabbedConsole.error("前端产物上传失败: ${uploadResult.errorMessage}")
+                    }
+                } catch (ex: Exception) {
+                    tabbedConsole.error("上传异常: ${ex.message}")
                 }
-                tabbedConsole.info("SSH 连接成功")
+            }
+        } else {
+            // 后端服务上传：上传 JAR
+            val projectPath = project.basePath
+            if (projectPath == null) {
+                tabbedConsole.error("无法获取项目路径")
+                return
+            }
 
-                val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
+            val jarPath = MavenBuildService.findJarFile(projectPath, service.pomPath, service.jarPattern)
+            if (jarPath == null) {
+                tabbedConsole.error("未找到 JAR 构建产物，请先执行打包")
+                tabbedConsole.info("诊断: pomPath=${service.pomPath}, jarPattern=${service.jarPattern}")
+                return
+            }
 
-                tabbedConsole.info("创建远程目录: ${service.deployPath}")
-                val mkdirResult = sshClient.ensureRemoteDirectory(service.deployPath)
-                if (!mkdirResult.success) {
-                    tabbedConsole.error("创建远程目录失败: ${mkdirResult.stderr}")
-                    return@thread
+            val jarFile = java.io.File(jarPath)
+            val remotePath = "${service.deployPath}/${jarFile.name}"
+
+            tabbedConsole.info("开始上传: ${jarFile.name} -> ${server.host}:${remotePath}")
+
+            thread(name = "ecds-upload-${service.name}") {
+                try {
+                    tabbedConsole.info("连接服务器 ${server.host}:${server.port} ...")
+                    val connected = SshManager.connect(server, settings.getPassword(server.id))
+                    if (!connected) {
+                        val errorDetail = SshManager.lastError(server)
+                        tabbedConsole.error(errorDetail ?: "SSH 连接失败，请检查网络、IP、端口、用户名和密码")
+                        return@thread
+                    }
+                    tabbedConsole.info("SSH 连接成功")
+
+                    val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
+
+                    tabbedConsole.info("创建远程目录: ${service.deployPath}")
+                    val mkdirResult = sshClient.ensureRemoteDirectory(service.deployPath)
+                    if (!mkdirResult.success) {
+                        tabbedConsole.error("创建远程目录失败: ${mkdirResult.stderr}")
+                        return@thread
+                    }
+
+                    tabbedConsole.info("上传文件中 (${formatBytes(jarFile.length())}) ...")
+                    val result = sshClient.uploadFile(jarPath, remotePath)
+
+                    if (result.success) {
+                        tabbedConsole.info("上传成功: ${jarFile.name} (${formatBytes(result.bytesTransferred)})")
+                    } else {
+                        tabbedConsole.error("上传失败: ${result.errorMessage}")
+                    }
+                } catch (ex: Exception) {
+                    tabbedConsole.error("上传异常: ${ex.message}")
                 }
-
-                tabbedConsole.info("上传文件中 (${formatBytes(jarFile.length())}) ...")
-                val result = sshClient.uploadFile(jarPath, remotePath)
-
-                if (result.success) {
-                    tabbedConsole.info("上传成功: ${jarFile.name} (${formatBytes(result.bytesTransferred)})")
-                } else {
-                    tabbedConsole.error("上传失败: ${result.errorMessage}")
-                }
-            } catch (ex: Exception) {
-                tabbedConsole.error("上传异常: ${ex.message}")
             }
         }
     }
@@ -245,6 +348,7 @@ class StartAction(
     override fun update(e: AnActionEvent) {
         val service = serviceTree.getSelectedService()
         e.presentation.isEnabled = service != null &&
+                service.isBackend &&
                 service.startCommand.isNotBlank() &&
                 DeploySettings.getInstance(project).getServerById(service?.serverId ?: "") != null
     }
@@ -315,6 +419,7 @@ class StopAction(
     override fun update(e: AnActionEvent) {
         val service = serviceTree.getSelectedService()
         e.presentation.isEnabled = service != null &&
+                service.isBackend &&
                 service.stopScript.isNotBlank() &&
                 DeploySettings.getInstance(project).getServerById(service?.serverId ?: "") != null
     }
@@ -342,106 +447,145 @@ class DeployAllAction(
             return
         }
 
-        if (projectPath == null) {
-            tabbedConsole.error("无法获取项目路径")
-            return
-        }
-
-        thread(name = "ecds-deploy-all-${service.name}") {
-            try {
-                tabbedConsole.info("[1/5] 开始打包...")
-                val buildResult = MavenBuildService(project).build(service.pomPath) { line ->
-                    tabbedConsole.println(line)
-                }
-
-                if (!buildResult.success) {
-                    tabbedConsole.error("[1/5] 打包失败: ${buildResult.errorMessage ?: "exitCode=${buildResult.exitCode}"}")
-                    tabbedConsole.info("========== 一键发版中断 ==========")
-                    return@thread
-                }
-                tabbedConsole.info("[1/5] 打包成功")
-
-                tabbedConsole.info("[2/5] 连接服务器 ${server.host}:${server.port} ...")
-                val connected = SshManager.connect(server, settings.getPassword(server.id))
-                if (!connected) {
-                    val errorDetail = SshManager.lastError(server)
-                    tabbedConsole.error("[2/5] SSH 连接失败: ${errorDetail ?: "请检查网络、IP、端口、用户名和密码"}")
-                    tabbedConsole.info("========== 一键发版中断 ==========")
-                    return@thread
-                }
-                tabbedConsole.info("[2/5] SSH 连接成功")
-                val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
-
-                if (service.stopScript.isNotBlank()) {
-                    tabbedConsole.info("[3/5] 停止服务: ${service.stopScript}")
-                    val stopWorkingDir = service.deployPath.substringBeforeLast("/")
-                    val stopResult = sshClient.executeCommand(
-                        service.stopScript,
-                        timeoutSeconds = 30,
-                        workingDir = stopWorkingDir,
-                        onStdoutLine = { tabbedConsole.println(it) },
-                        onStderrLine = { tabbedConsole.error(it) }
-                    )
-                    if (stopResult.success) {
-                        tabbedConsole.info("[3/5] 服务已停止")
-                    } else {
-                        tabbedConsole.info("[3/5] 停止脚本执行完成 (exitCode=${stopResult.exitCode})，继续部署")
+        if (service.isFrontend) {
+            // 前端一键发版
+            thread(name = "ecds-deploy-all-${service.name}") {
+                try {
+                    tabbedConsole.info("[1/3] 开始构建前端项目...")
+                    val buildResult = FrontendBuildService.build(service) { line ->
+                        tabbedConsole.println(line)
                     }
-                } else {
-                    tabbedConsole.info("[3/5] 未配置停止脚本，跳过")
-                }
-
-                tabbedConsole.info("[4/5] 上传 JAR 构建产物...")
-                val jarPath = buildResult.jarPath
-                    ?: MavenBuildService.findJarFile(projectPath, service.pomPath, service.jarPattern)
-                if (jarPath == null) {
-                    tabbedConsole.error("[4/5] 未找到 JAR 构建产物")
-                    tabbedConsole.info("========== 一键发版中断 ==========")
-                    return@thread
-                }
-
-                val jarFile = java.io.File(jarPath)
-                val remotePath = "${service.deployPath}/${jarFile.name}"
-                tabbedConsole.info("[4/5] 上传: ${jarFile.name} (${formatBytes(jarFile.length())}) -> ${server.host}:${remotePath}")
-
-                val uploadResult = sshClient.uploadFile(jarPath, remotePath)
-                if (!uploadResult.success) {
-                    tabbedConsole.error("[4/5] 上传失败: ${uploadResult.errorMessage}")
-                    tabbedConsole.info("========== 一键发版中断 ==========")
-                    return@thread
-                }
-                tabbedConsole.info("[4/5] 上传成功 (${formatBytes(uploadResult.bytesTransferred)})")
-
-                if (service.startCommand.isNotBlank()) {
-                    tabbedConsole.info("[5/5] 启动服务: ${service.startCommand}")
-                    val startWorkingDir = service.deployPath.substringBeforeLast("/")
-                    tabbedConsole.info("服务启动中，正在输出日志...")
-                    val startResult = sshClient.executeCommand(
-                        service.startCommand,
-                        timeoutSeconds = 0,
-                        workingDir = startWorkingDir,
-                        onStdoutLine = { tabbedConsole.println(it) },
-                        onStderrLine = { tabbedConsole.error(it) }
-                    )
-                    if (startResult.success) {
-                        tabbedConsole.info("[5/5] 服务启动成功 (exitCode=${startResult.exitCode})")
-                    } else {
-                        tabbedConsole.error("[5/5] 服务启动失败 (exitCode=${startResult.exitCode})")
+                    if (!buildResult.success) {
+                        tabbedConsole.error("[1/3] 构建失败: ${buildResult.errorMessage ?: "exitCode=${buildResult.exitCode}"}")
+                        tabbedConsole.info("========== 一键发版中断 ==========")
+                        return@thread
                     }
-                } else {
-                    tabbedConsole.info("[5/5] 未配置启动命令，跳过")
-                }
+                    tabbedConsole.info("[1/3] 构建成功，产物: ${buildResult.distPath}")
 
-                tabbedConsole.info("========== 一键发版完成 ==========")
-            } catch (ex: Exception) {
-                tabbedConsole.error("一键发版异常: ${ex.message}")
-                tabbedConsole.info("========== 一键发版中断 ==========")
+                    val distPath = buildResult.distPath!!
+                    val deployService = FrontendDeployService(project)
+                    val success = deployService.deploy(
+                        service = service,
+                        server = server,
+                        password = settings.getPassword(server.id),
+                        distPath = distPath,
+                        onLog = { tabbedConsole.println(it) }
+                    )
+
+                    if (success) {
+                        tabbedConsole.info("========== 前端一键发版完成 ==========")
+                    } else {
+                        tabbedConsole.info("========== 前端一键发版中断 ==========")
+                    }
+                } catch (ex: Exception) {
+                    tabbedConsole.error("前端一键发版异常: ${ex.message}")
+                    tabbedConsole.info("========== 一键发版中断 ==========")
+                }
+            }
+        } else {
+            // 后端一键发版
+            if (projectPath == null) {
+                tabbedConsole.error("无法获取项目路径")
+                return
+            }
+
+            thread(name = "ecds-deploy-all-${service.name}") {
+                try {
+                    tabbedConsole.info("[1/5] 开始打包...")
+                    val buildResult = MavenBuildService(project).build(service.pomPath) { line ->
+                        tabbedConsole.println(line)
+                    }
+
+                    if (!buildResult.success) {
+                        tabbedConsole.error("[1/5] 打包失败: ${buildResult.errorMessage ?: "exitCode=${buildResult.exitCode}"}")
+                        tabbedConsole.info("========== 一键发版中断 ==========")
+                        return@thread
+                    }
+                    tabbedConsole.info("[1/5] 打包成功")
+
+                    tabbedConsole.info("[2/5] 连接服务器 ${server.host}:${server.port} ...")
+                    val connected = SshManager.connect(server, settings.getPassword(server.id))
+                    if (!connected) {
+                        val errorDetail = SshManager.lastError(server)
+                        tabbedConsole.error("[2/5] SSH 连接失败: ${errorDetail ?: "请检查网络、IP、端口、用户名和密码"}")
+                        tabbedConsole.info("========== 一键发版中断 ==========")
+                        return@thread
+                    }
+                    tabbedConsole.info("[2/5] SSH 连接成功")
+                    val sshClient = SshManager.getClient(server, settings.getPassword(server.id))
+
+                    if (service.stopScript.isNotBlank()) {
+                        tabbedConsole.info("[3/5] 停止服务: ${service.stopScript}")
+                        val stopWorkingDir = service.deployPath.substringBeforeLast("/")
+                        val stopResult = sshClient.executeCommand(
+                            service.stopScript,
+                            timeoutSeconds = 30,
+                            workingDir = stopWorkingDir,
+                            onStdoutLine = { tabbedConsole.println(it) },
+                            onStderrLine = { tabbedConsole.error(it) }
+                        )
+                        if (stopResult.success) {
+                            tabbedConsole.info("[3/5] 服务已停止")
+                        } else {
+                            tabbedConsole.info("[3/5] 停止脚本执行完成 (exitCode=${stopResult.exitCode})，继续部署")
+                        }
+                    } else {
+                        tabbedConsole.info("[3/5] 未配置停止脚本，跳过")
+                    }
+
+                    tabbedConsole.info("[4/5] 上传 JAR 构建产物...")
+                    val jarPath = buildResult.jarPath
+                        ?: MavenBuildService.findJarFile(projectPath, service.pomPath, service.jarPattern)
+                    if (jarPath == null) {
+                        tabbedConsole.error("[4/5] 未找到 JAR 构建产物")
+                        tabbedConsole.info("========== 一键发版中断 ==========")
+                        return@thread
+                    }
+
+                    val jarFile = java.io.File(jarPath)
+                    val remotePath = "${service.deployPath}/${jarFile.name}"
+                    tabbedConsole.info("[4/5] 上传: ${jarFile.name} (${formatBytes(jarFile.length())}) -> ${server.host}:${remotePath}")
+
+                    val uploadResult = sshClient.uploadFile(jarPath, remotePath)
+                    if (!uploadResult.success) {
+                        tabbedConsole.error("[4/5] 上传失败: ${uploadResult.errorMessage}")
+                        tabbedConsole.info("========== 一键发版中断 ==========")
+                        return@thread
+                    }
+                    tabbedConsole.info("[4/5] 上传成功 (${formatBytes(uploadResult.bytesTransferred)})")
+
+                    if (service.startCommand.isNotBlank()) {
+                        tabbedConsole.info("[5/5] 启动服务: ${service.startCommand}")
+                        val startWorkingDir = service.deployPath.substringBeforeLast("/")
+                        tabbedConsole.info("服务启动中，正在输出日志...")
+                        val startResult = sshClient.executeCommand(
+                            service.startCommand,
+                            timeoutSeconds = 0,
+                            workingDir = startWorkingDir,
+                            onStdoutLine = { tabbedConsole.println(it) },
+                            onStderrLine = { tabbedConsole.error(it) }
+                        )
+                        if (startResult.success) {
+                            tabbedConsole.info("[5/5] 服务启动成功 (exitCode=${startResult.exitCode})")
+                        } else {
+                            tabbedConsole.error("[5/5] 服务启动失败 (exitCode=${startResult.exitCode})")
+                        }
+                    } else {
+                        tabbedConsole.info("[5/5] 未配置启动命令，跳过")
+                    }
+
+                    tabbedConsole.info("========== 一键发版完成 ==========")
+                } catch (ex: Exception) {
+                    tabbedConsole.error("一键发版异常: ${ex.message}")
+                    tabbedConsole.info("========== 一键发版中断 ==========")
+                }
             }
         }
     }
 
     override fun update(e: AnActionEvent) {
-        e.presentation.isEnabled = serviceTree.getSelectedService() != null
+        val service = serviceTree.getSelectedService()
+        e.presentation.isEnabled = service != null && !service.isFrontend
     }
 
     private fun formatBytes(bytes: Long): String {
