@@ -1,6 +1,6 @@
 # Changelog
 
-## [[Unreleased]]
+## [Unreleased]
 
 ### Added
 
@@ -13,6 +13,12 @@
 ### Fixed
 
 ### Security
+
+## [0.1.9] - 2026-12-02
+
+### Changed
+
+- IntelliJ IDEA 兼容上限从 `262.*` 扩展至 `263.*`，支持 IDEA 2026.3 接收插件更新。
 
 ## [0.1.8] - 2026-12-02
 
@@ -71,8 +77,8 @@
 - 修复 IDEA 捆绑 Maven 路径匹配不准确的问题，支持 macOS 应用路径中包含空格的场景。
 - 修复 mvn 命令路径含空格时 ProcessBuilder 参数被截断的问题。
 
-[[Unreleased]]: https://github.com/feizin/ecds-deploy-helper/compare/0.1.8...HEAD
+[Unreleased]: https://github.com/feizin/ecds-deploy-helper/compare/0.1.9...HEAD
+[0.1.9]: https://github.com/feizin/ecds-deploy-helper/compare/0.1.8...0.1.9
 [0.1.8]: https://github.com/feizin/ecds-deploy-helper/compare/0.1.7...0.1.8
 [0.1.7]: https://github.com/feizin/ecds-deploy-helper/compare/0.1.6...0.1.7
 [0.1.6]: https://github.com/feizin/ecds-deploy-helper/commits/0.1.6
-[Unreleased]: https://github.com/feizin/ecds-deploy-helper/compare/0.1.8...HEAD
