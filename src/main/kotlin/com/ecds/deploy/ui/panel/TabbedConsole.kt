@@ -61,38 +61,27 @@ class TabbedConsole(
         tabs.select(tabInfo, true)
     }
 
-    fun activeConsole(): ConsoleView? {
-        val selectedInfo = tabs.selectedInfo ?: return null
-        return tabInfoMap.entries.find { it.value == selectedInfo }?.let {
-            consoleMap[it.key]
+    fun println(serviceId: String, text: String) {
+        printToService(serviceId, text, ConsoleViewContentType.NORMAL_OUTPUT)
+    }
+
+    fun error(serviceId: String, text: String) {
+        printToService(serviceId, text, ConsoleViewContentType.ERROR_OUTPUT)
+    }
+
+    fun info(serviceId: String, text: String) {
+        printToService(serviceId, text, ConsoleViewContentType.SYSTEM_OUTPUT)
+    }
+
+    private fun printToService(serviceId: String, text: String, contentType: ConsoleViewContentType) {
+        invokeLater {
+            consoleMap[serviceId]?.print("${stripAnsi(text)}\n", contentType)
         }
     }
 
-    fun println(text: String) {
+    fun clear(serviceId: String) {
         invokeLater {
-            activeConsole()?.print("${stripAnsi(text)}\n", ConsoleViewContentType.NORMAL_OUTPUT)
-        }
-    }
-
-    fun error(text: String) {
-        invokeLater {
-            activeConsole()?.print("${stripAnsi(text)}\n", ConsoleViewContentType.ERROR_OUTPUT)
-        }
-    }
-
-    fun info(text: String) {
-        invokeLater {
-            activeConsole()?.print("${stripAnsi(text)}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
-        }
-    }
-
-    fun clear(serviceId: String? = null) {
-        invokeLater {
-            if (serviceId != null) {
-                consoleMap[serviceId]?.clear()
-            } else {
-                activeConsole()?.clear()
-            }
+            consoleMap[serviceId]?.clear()
         }
     }
 

@@ -17,34 +17,18 @@ object FrontendBuildService {
 
     private const val BUILD_TIMEOUT_MINUTES = 10L
 
-    /** webpack dev server 默认占用的端口 */
-    private const val WEBPACK_DEV_SERVER_PORT = 8888
-
     /** webpack progress 日志中，每变化多少百分比输出一次 */
     private const val PROGRESS_LOG_INTERVAL = 10
 
     /**
      * 构建前端项目
      *
-     * 如果首次构建因端口占用失败（EADDRINUSE），自动清理端口后重试一次。
-     *
      * @param service 前端服务配置
      * @param onLog 日志输出回调
      * @return 构建结果
      */
     fun build(service: ServiceConfig, onLog: (String) -> Unit): FrontendBuildResult {
-        // 首次构建
-        val result = doBuild(service, onLog)
-
-        // 如果因端口占用失败，清理端口后重试一次
-        if (!result.success && isPortInUseError(result.output)) {
-            onLog("检测到端口占用，清理后重试...")
-            killNodeOnPort(WEBPACK_DEV_SERVER_PORT)
-            waitForPortFree(WEBPACK_DEV_SERVER_PORT)
-            return doBuild(service, onLog)
-        }
-
-        return result
+        return doBuild(service, onLog)
     }
 
     /**
@@ -115,9 +99,10 @@ object FrontendBuildService {
         outputThread.join(5000)
         errorThread.join(5000)
 
-        // 构建结束后，立即清理整个进程树和端口
-        process.destroyForcibly()
-        killNodeOnPort(WEBPACK_DEV_SERVER_PORT)
+        // 超时时只终止本次构建启动的主进程，不处理其他本机进程。
+        if (!finished) {
+            process.destroyForcibly()
+        }
 
         val duration = System.currentTimeMillis() - startTime
         val durationStr = formatDuration(duration)
@@ -161,52 +146,6 @@ object FrontendBuildService {
                 )
             }
         }
-    }
-
-    /**
-     * 检查构建输出是否包含端口占用错误
-     */
-    private fun isPortInUseError(output: String): Boolean {
-        return output.contains("EADDRINUSE") || output.contains("address already in use")
-    }
-
-    /**
-     * 终止占用指定端口的 node 进程
-     */
-    private fun killNodeOnPort(port: Int) {
-        try {
-            if (isWindows()) {
-                ProcessBuilder(
-                    "cmd", "/c",
-                    "for /f \"tokens=5\" %a in ('netstat -aon ^| findstr :$port ^| findstr LISTENING') " +
-                        "do taskkill /F /PID %a"
-                ).redirectErrorStream(true).start().waitFor(5, TimeUnit.SECONDS)
-            } else {
-                val cmd = "for pid in \$(lsof -ti tcp:$port -sTCP:LISTEN 2>/dev/null); do " +
-                    "if ps -p \$pid -o comm= 2>/dev/null | grep -q node; then " +
-                    "kill -9 \$pid 2>/dev/null; fi; done"
-                ProcessBuilder("sh", "-c", cmd)
-                    .redirectErrorStream(true).start().waitFor(5, TimeUnit.SECONDS)
-            }
-        } catch (_: Exception) {}
-    }
-
-    /**
-     * 等待端口释放（最多 2 秒）
-     */
-    private fun waitForPortFree(port: Int) {
-        if (isWindows()) return
-        try {
-            for (i in 1..10) {
-                Thread.sleep(200)
-                val checkCmd = "lsof -ti tcp:$port -sTCP:LISTEN 2>/dev/null"
-                val checkProcess = ProcessBuilder("sh", "-c", checkCmd)
-                    .redirectErrorStream(true).start()
-                val output = checkProcess.inputStream.bufferedReader().readText().trim()
-                checkProcess.waitFor(2, TimeUnit.SECONDS)
-                if (output.isBlank()) return
-            }
-        } catch (_: Exception) {}
     }
 
     /**

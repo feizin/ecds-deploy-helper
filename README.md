@@ -94,6 +94,8 @@ src/main/kotlin/com/ecds/deploy/
 ./gradlew verifyPlugin
 ```
 
+本地验证时，可在 `gradle-local.properties` 中通过 `verifyIdeaPath` 指定 IDE 安装路径；未配置时会验证 IntelliJ Platform Gradle Plugin 推荐的 IDE。GitHub Actions 不依赖开发者本机路径。
+
 ## 发布
 
 ```bash
@@ -101,12 +103,16 @@ src/main/kotlin/com/ecds/deploy/
 ./gradlew publishPlugin
 ```
 
-需要配置以下环境变量或 gradle.properties：
+本地发布敏感信息放在 `gradle-local.properties`，该文件已被 `.gitignore` 忽略，不要写入受 Git 跟踪的 `gradle.properties`。
 
-- `PUBLISH_TOKEN` — JetBrains Marketplace 发布令牌
-- `signCertificateChain` — 签名证书链
-- `signPrivateKey` — 签名私钥
+可参考 `gradle-local.properties.example` 创建本地文件，并配置：
+
+- `publishToken` — JetBrains Marketplace 发布令牌
 - `signPrivateKeyPassword` — 私钥密码
+
+签名证书链和私钥默认分别读取本地 `chain.crt`、`private.pem`；也可以在 `gradle-local.properties` 中通过 `signCertificateChain`、`signPrivateKey` 直接配置。
+
+GitHub Release 发布时，构建脚本会读取仓库 Secrets 注入的 `PUBLISH_TOKEN`、`CERTIFICATE_CHAIN`、`PRIVATE_KEY`、`PRIVATE_KEY_PASSWORD` 环境变量。
 
 ## CI/CD
 

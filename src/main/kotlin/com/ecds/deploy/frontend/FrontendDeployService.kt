@@ -24,6 +24,8 @@ class FrontendDeployService(private val project: Project) {
             return false
         }
 
+        var hasWarnings = false
+
         onLog("[1/5] 连接服务器 ${server.host}:${server.port}")
         if (!SshManager.connect(server, password)) {
             val error = SshManager.lastError(server) ?: "SSH 连接失败"
@@ -38,6 +40,7 @@ class FrontendDeployService(private val project: Project) {
             onLog("[2/5] 执行上传前命令: ${service.preUploadCommand}")
             val result = sshClient.executeCommand(service.preUploadCommand, workingDir = deployPath.parentDir())
             if (!result.success) {
+                hasWarnings = true
                 onLog("上传前命令执行失败 (exitCode=${result.exitCode})，继续部署: ${result.stderr}")
             } else {
                 onLog("上传前命令执行完成")
@@ -47,6 +50,10 @@ class FrontendDeployService(private val project: Project) {
         // 备份
         onLog("[3/5] 备份服务器历史文件")
         val backupResult = backupRemoteDirectory(sshClient, service, deployPath, onLog)
+        if (!backupResult.success) {
+            onLog("备份失败，已中断部署，未上传新文件。请检查远程目录和备份目录状态")
+            return false
+        }
         val backupDir = backupResult.backupDir
 
         // 上传
@@ -85,15 +92,23 @@ class FrontendDeployService(private val project: Project) {
             val result = sshClient.executeCommand(service.postUploadCommand, workingDir = deployPath.parentDir())
             if (!result.success) {
                 onLog("上传后命令执行失败 (exitCode=${result.exitCode}): ${result.stderr}")
+                return false
             } else {
                 onLog("上传后命令执行完成")
             }
         }
 
         // 清理旧备份
-        cleanupOldBackups(sshClient, service, deployPath, onLog)
+        if (!cleanupOldBackups(sshClient, service, deployPath, onLog)) {
+            hasWarnings = true
+        }
 
-        onLog("========== 前端一键发版完成 ==========")
+        val completionMessage = if (hasWarnings) {
+            "========== 前端一键发版完成（有警告） =========="
+        } else {
+            "========== 前端一键发版完成 =========="
+        }
+        onLog(completionMessage)
         return true
     }
 
@@ -112,13 +127,19 @@ class FrontendDeployService(private val project: Project) {
         val checkResult = sshClient.executeCommand(
             """[ -d "$deployPath" ] && [ -n "$(ls -A "$deployPath" 2>/dev/null)" ] && echo "EXISTS" || echo "EMPTY""""
         )
-        val hasContent = checkResult.stdout.trim() == "EXISTS"
+        val directoryState = checkResult.stdout.trim()
+        if (!checkResult.success || (directoryState != "EXISTS" && directoryState != "EMPTY")) {
+            onLog("检查远程部署目录失败 (exitCode=${checkResult.exitCode}): ${checkResult.stderr}")
+            return BackupResult(success = false, backupDir = null)
+        }
+        val hasContent = directoryState == "EXISTS"
 
         if (!hasContent) {
             onLog("远程部署目录为空或不存在，无需备份")
             val mkdirResult = sshClient.executeCommand("mkdir -p \"$deployPath\"")
             if (!mkdirResult.success) {
                 onLog("创建远程部署目录失败: ${mkdirResult.stderr}")
+                return BackupResult(success = false, backupDir = null)
             }
             return BackupResult(success = true, backupDir = null)
         }
@@ -145,7 +166,7 @@ class FrontendDeployService(private val project: Project) {
         service: ServiceConfig,
         deployPath: String,
         onLog: (String) -> Unit
-    ) {
+    ): Boolean {
         val backupRoot = service.remoteBackupPath.takeIf { it.isNotBlank() }
             ?: "${deployPath}_backups"
         val count = service.backupCount.coerceAtLeast(1)
@@ -154,8 +175,11 @@ class FrontendDeployService(private val project: Project) {
         val result = sshClient.executeCommand(
             """find "$backupRoot" -maxdepth 1 -type d -name 'ecds-*' | sort -r | tail -n +$((count + 1)) | xargs -r rm -rf"""
         )
-        if (!result.success) {
+        return if (result.success) {
+            true
+        } else {
             onLog("清理旧备份失败: ${result.stderr}")
+            false
         }
     }
 

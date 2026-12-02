@@ -1,11 +1,24 @@
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
+import java.util.Properties
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.intellij.platform")
     id("org.jetbrains.changelog")
 }
+
+val localProperties = providers.fileContents(layout.projectDirectory.file("gradle-local.properties"))
+    .asText
+    .map { content ->
+        Properties().apply { load(content.reader()) }
+    }
+
+fun localOrGradleProperty(name: String) =
+    providers.gradleProperty(name)
+        .orElse(localProperties.map { it.getProperty(name) })
+
+val verifyIdeaPath = localOrGradleProperty("verifyIdeaPath")
 
 dependencies {
     implementation("com.hierynomus:sshj:0.38.0")
@@ -32,15 +45,19 @@ changelog {
 
 intellijPlatform {
     signing {
-        certificateChain = providers.gradleProperty("signCertificateChain")
+        certificateChain = localOrGradleProperty("signCertificateChain")
+            .orElse(providers.environmentVariable("CERTIFICATE_CHAIN"))
             .orElse(providers.provider { file("chain.crt").readText() })
-        privateKey = providers.gradleProperty("signPrivateKey")
+        privateKey = localOrGradleProperty("signPrivateKey")
+            .orElse(providers.environmentVariable("PRIVATE_KEY"))
             .orElse(providers.provider { file("private.pem").readText() })
-        password = providers.gradleProperty("signPrivateKeyPassword")
+        password = localOrGradleProperty("signPrivateKeyPassword")
+            .orElse(providers.environmentVariable("PRIVATE_KEY_PASSWORD"))
     }
 
     publishing {
-        token = providers.gradleProperty("publishToken")
+        token = localOrGradleProperty("publishToken")
+            .orElse(providers.environmentVariable("PUBLISH_TOKEN"))
         channels = listOf("Stable")
     }
 
@@ -60,7 +77,11 @@ intellijPlatform {
 
     pluginVerification {
         ides {
-            local(providers.gradleProperty("verifyIdeaPath").orElse("/Applications/IntelliJ IDEA.app"))
+            if (verifyIdeaPath.isPresent) {
+                local(verifyIdeaPath)
+            } else {
+                recommended()
+            }
         }
     }
 }

@@ -68,15 +68,7 @@ class SshClient(private val config: ServerConfig, private val password: String =
         val client = sshClient ?: throw IllegalStateException("SSH not connected")
         return try {
             val session = client.startSession()
-            val actualCommand = if (workingDir.isNullOrBlank()) {
-                command
-            } else {
-                val resolvedCommand = when {
-                    command.startsWith("/") || command.startsWith("./") || command.startsWith("~/") -> command
-                    else -> "sh $command"
-                }
-                "cd \"$workingDir\" && $resolvedCommand"
-            }
+            val actualCommand = buildRemoteCommand(command, workingDir)
             val cmd = session.exec(actualCommand)
 
             val stdoutBuffer = StringBuilder()
@@ -341,4 +333,22 @@ class SshClient(private val config: ServerConfig, private val password: String =
         val bytesTransferred: Long = 0,
         val errorMessage: String? = null
     )
+}
+
+private val DIRECT_SH_SCRIPT = Regex("""^([^\s;&|]+\.sh)(?=$|[\s;&|<>])""")
+
+internal fun buildRemoteCommand(command: String, workingDir: String?): String {
+    if (workingDir.isNullOrBlank()) return command
+
+    val trimmedCommand = command.trim()
+    val scriptCommand = DIRECT_SH_SCRIPT.find(trimmedCommand) != null &&
+            !trimmedCommand.startsWith("/") &&
+            !trimmedCommand.startsWith("./") &&
+            !trimmedCommand.startsWith("~/")
+    val resolvedCommand = if (scriptCommand) "sh $trimmedCommand" else trimmedCommand
+    return "cd ${shellQuote(workingDir)} && $resolvedCommand"
+}
+
+private fun shellQuote(value: String): String {
+    return "'" + value.replace("'", "'\"'\"'") + "'"
 }
