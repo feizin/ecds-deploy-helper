@@ -1,0 +1,10 @@
+# 复制为 gradle-local.properties 后填写。该本地文件已被 .gitignore 忽略。
+publishToken=
+signPrivateKeyPassword=
+
+# 可选：直接在本地配置证书内容；未配置时默认读取 chain.crt 和 private.pem。
+# signCertificateChain=
+# signPrivateKey=
+
+# 可选：本地 Plugin Verifier 使用的 IDE 路径；不配置时验证推荐 IDE。
+# verifyIdeaPath=/Applications/IntelliJ IDEA.app
